@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Linux Detective</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Press+Start+2P&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+</head>
+<body>
+
+<header>
+    <a class="logo" href="#/">LINUX DETECTIVE</a>
+
+    <!-- Shown on the case board -->
+    <div class="hdr-group" id="hdr-board">
+        <span class="hdr-spacer"></span>
+        <span class="hdr-stat">Rank: <b id="hdr-rank">Rookie</b></span>
+        <span class="hdr-stat"><b id="hdr-xp">0</b> XP</span>
+    </div>
+
+    <!-- Shown inside a case -->
+    <div class="hdr-group" id="hdr-case" hidden>
+        <a class="hdr-btn" href="#/">← Cases</a>
+        <span id="hdr-badge" class="badge"></span>
+        <span class="case-name" id="hdr-case-name"></span>
+        <div class="progress">
+            <span>Progress</span>
+            <div class="bar"><div id="prog-fill"></div></div>
+            <span id="prog-count">0/0</span>
+        </div>
+        <button class="hdr-btn hdr-hide-sm" id="font-dec" title="Smaller terminal text">A−</button>
+        <button class="hdr-btn hdr-hide-sm" id="font-inc" title="Bigger terminal text">A+</button>
+        <button class="hdr-btn" id="restart" title="Start this case again">↻ Restart</button>
+    </div>
+</header>
+
+<!-- ======================= CASE BOARD ======================= -->
+<main id="board-view">
+    <div class="board">
+        <section class="hero">
+            <h1>LINUX DETECTIVE<span class="cursor">&nbsp;</span></h1>
+            <p>Hackers have struck! Log in to the crime scene, dig through files and logs with <b>real Linux commands</b>, and crack the case one clue at a time.</p>
+        </section>
+
+        <div class="player">
+            <div class="rank"><b id="board-rank">Rookie</b>YOUR RANK</div>
+            <div><b id="board-xp">0</b>XP EARNED</div>
+            <div><b id="board-solved">0/0</b>CASES SOLVED</div>
+        </div>
+
+        <div class="how">
+            <div><span>📁</span><b>1. Pick a case</b>Start with Easy. Solving cases unlocks harder ones.</div>
+            <div><span>⌨️</span><b>2. Investigate</b>Use commands like <code>ls</code>, <code>cat</code> and <code>grep</code> in the terminal to hunt for clues.</div>
+            <div><span>🏆</span><b>3. Close the case</b>Fill in the evidence board to earn XP. Fewer hints means more XP!</div>
+        </div>
+
+        <div id="tiers"></div>
+
+        <div class="board-foot">
+            Made for CoderDojo Brighton · All servers, people and IP addresses are made up.<br>
+            <button class="link-btn" id="teacher-toggle"></button> ·
+            <button class="link-btn" id="reset-progress">Reset my progress</button>
+        </div>
+    </div>
+</main>
+
+<!-- ======================= CASE VIEW ======================= -->
+<main id="case-view" hidden>
+    <section id="term-wrap">
+        <div class="term-window">
+            <div class="term-titlebar">
+                <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+                <span class="tb-title" id="tb-title"></span>
+                <span id="enter-badge" class="enter-badge">Press Enter ⏎</span>
+            </div>
+            <div id="terminal"></div>
+        </div>
+        <div class="keys">
+            <span><kbd>Tab</kbd> auto-complete</span>
+            <span><kbd>↑</kbd> <kbd>↓</kbd> previous commands</span>
+            <span><kbd>Ctrl</kbd>+<kbd>C</kbd> cancel</span>
+            <span><kbd>Ctrl</kbd>+<kbd>V</kbd> paste</span>
+            <span>Stuck? type <code>help</code> or <code>hint</code></span>
+            <span>Found a clue? type <code>evidence</code></span>
+        </div>
+    </section>
+
+    <aside>
+        <nav class="tabs" role="tablist">
+            <button class="tab active" role="tab" data-tab="mission">🎯 Objectives</button>
+            <button class="tab" role="tab" data-tab="evidence" id="tab-evidence">🗂 Evidence <span class="count" id="ev-count">0/0</span></button>
+            <button class="tab" role="tab" data-tab="commands">📖 Commands</button>
+            <button class="tab" role="tab" data-tab="bonus" id="tab-bonus">🏆 Bonus</button>
+        </nav>
+
+        <div class="tab-body">
+            <section data-panel="mission">
+                <ol class="steps" id="steps"></ol>
+                <div id="mission"></div>
+                <div id="learned"></div>
+            </section>
+
+            <section data-panel="evidence" hidden>
+                <p class="small" style="margin-top:0">Fill these in as you discover clues, then press Check.
+                    Or type <code>evidence</code> in the terminal to do it from there!</p>
+                <div id="evidence"></div>
+                <button class="primary" id="check-btn">Check evidence</button>
+                <div id="ev-feedback"></div>
+            </section>
+
+            <section data-panel="commands" hidden>
+                <div id="cheats"></div>
+            </section>
+
+            <section data-panel="bonus" hidden>
+                <p class="small" style="margin-top:0">Extra challenges for super-sleuths. Click a command to type it.</p>
+                <div id="bonus"></div>
+            </section>
+        </div>
+    </aside>
+</main>
+
+<div id="toasts"></div>
+
+<div class="modal" id="modal">
+    <div class="modal-card">
+        <div class="big">🕵️</div>
+        <h2>CASE CLOSED!</h2>
+        <div class="xp-gain" id="modal-xp"></div>
+        <p id="modal-rank" style="font-size:14px"></p>
+        <div class="stats" id="modal-stats"></div>
+        <p class="small" id="modal-note"></p>
+        <a class="primary" href="#/" id="modal-board" style="display:block;text-decoration:none">Back to the case board</a>
+        <button class="secondary" id="modal-close">Keep exploring this server</button>
+    </div>
+</div>
+
+<!-- Cases: each file adds one case to CASES. To add a new case, copy one and add a <script> line here. -->
+<script>const CASES = [];</script>
+<script src="cases/01-operation-null.js"></script>
+<script src="cases/02-leaderboard-hack.js"></script>
+<script src="cases/03-cuckoo-miner.js"></script>
+<script src="cases/04-leaky-recipe.js"></script>
+<script src="engine.js"></script>
+</body>
+</html>
