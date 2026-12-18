@@ -1150,7 +1150,11 @@ function keepTyped(panel, draw) {
 // Check an answer typed into an objective card or the Bonus tab
 function saveEvidence(input) {
     const panel = input.closest('[data-panel]');
-    const res = submitAnswer(input.dataset.evInput, input.value);
+    // Check every answer typed on the card, not only the one whose button was pressed
+    const answers = [input, ...[...input.closest('.ev-ask').querySelectorAll('[data-ev-input]')]
+        .filter(x => x !== input && x.value.trim())].map(x => [x.dataset.evInput, x.value]);
+    const results = answers.map(([id, v]) => submitAnswer(id, v));
+    const res = results.includes('ok') ? 'ok' : results[0];
     if (res === 'ok' && !S.solved) toast('🗂 Evidence recorded!');
     if (res === 'empty') return;
     const next = panel.querySelector('[data-ev-input]');
