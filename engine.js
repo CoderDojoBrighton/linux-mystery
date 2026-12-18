@@ -711,6 +711,9 @@ function ensureTerminal() {
     fitAddon = new FitAddon.FitAddon();
     term.loadAddon(fitAddon);
     term.open($('#terminal'));
+    // The canvas renderer draws box-drawing characters (╔═╗) as solid lines itself, so the case banner's
+    // box joins up and lines up, whatever fonts the computer has
+    if (window.CanvasAddon) try { term.loadAddon(new CanvasAddon.CanvasAddon()); } catch { /* keep the default renderer */ }
     new ResizeObserver(fit).observe($('#terminal'));
 
     // Ctrl+C copies when text is selected; Ctrl+V is left to the browser's paste

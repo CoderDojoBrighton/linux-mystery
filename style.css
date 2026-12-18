@@ -178,7 +178,9 @@ header {
 #task-bar .tb-hint { font-size: 12.5px; line-height: 1.5; margin-top: 6px; color: var(--text); background: rgba(180, 140, 255, .08); border: 1px dashed rgba(180,140,255,.4); padding: 5px 8px; border-radius: 6px; }
 #task-bar .tb-side { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 45%; }
 #task-bar .hint-btn, #task-bar .chip { margin: 0; white-space: nowrap; }
-.keys { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 16px; }
+/* Keyboard shortcuts: a strip along the bottom of the editor they belong to */
+.keys { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 16px; flex: none;
+    padding: 6px 12px; border-top: 1px solid var(--border); background: rgba(255, 255, 255, .02); }
 
 aside { display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--panel); border-left: 1px solid var(--border); }
 
