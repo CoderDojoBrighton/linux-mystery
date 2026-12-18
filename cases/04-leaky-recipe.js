@@ -12,6 +12,7 @@ CASES.push({
     title: 'The Leaky Recipe',
     icon: '🍬',
     difficulty: 'hard',
+    requires: 'cuckoo-miner',
     xp: 500,
     hintCost: 0.10,
     summary: 'The top-secret Brighton Rock candy recipe has appeared on a leaks website. It never left the building... or did it? Expose the insider by linking clues across many logs.',
@@ -113,9 +114,6 @@ CASES.push({
         ].join('\n'),
 
         '/root/.bash_history': [
-            'apt update',
-            'apt upgrade -y',
-            'systemctl restart nginx',
             'cd /srv/secret',
             'ls -l',
             `mkdir ${STASH}`,
@@ -180,6 +178,7 @@ CASES.push({
             ],
             learn: 'Audit logs record <b>user ID numbers</b>, not names. <code>uid=0</code> is always <b>root</b>, the all-powerful admin account.',
             clue: 'Someone opened it late at night as root (uid=0). But who was really behind it? Check the auid...',
+            evidence: ['time'],
             done: e => (e.type === 'read' && e.path === '/var/log/audit/audit.log') ||
                        (e.type === 'grep' && e.lines.some(l => l.includes('auid=1004')))
         },
@@ -193,7 +192,8 @@ CASES.push({
                 'In <code>/etc/passwd</code> the format is <code>name:x:UID:...</code>. The 3rd field is the user ID.'
             ],
             learn: '<code>auid</code> is the "audit user ID": the person who first logged in. Even if they become root with <code>sudo</code>, the auid still remembers who they really are! 🕵️',
-            clue: 'Now you have a name. Evidence Board →',
+            clue: 'Now you have a name.',
+            evidence: ['who', 'uid'],
             done: e => (e.type === 'read' && e.path === '/etc/passwd') ||
                        (e.type === 'grep' && e.lines.some(l => l.startsWith('zara:')))
         },
@@ -220,7 +220,8 @@ CASES.push({
                 'The history file is hidden. You know how to see hidden files!'
             ],
             learn: '<code>tar</code> packs files into an archive. <code>scp</code> copies files to <b>another computer</b> over the network. Together they\'re a classic way to sneak data out.',
-            clue: 'The archive name and destination IP are evidence. Evidence Board →',
+            clue: 'The archive name and the IP it was sent to are evidence.',
+            evidence: ['archive', 'ip'],
             done: e => e.type === 'read' && e.path === '/root/.bash_history'
         },
         {
@@ -239,7 +240,7 @@ CASES.push({
         {
             id: 'report', title: 'Make the accusation', final: true,
             story: 'You\'ve built the timeline. Present your evidence.',
-            task: 'Fill in the <b>Evidence Board</b> and press <b>Check evidence</b>.',
+            task: 'Answer any evidence questions that are still open to close the case.',
             tools: [],
             hints: ['The firewall log (<code>/var/log/ufw.log</code>) shows data leaving the server, with times and IPs.'],
             done: () => false

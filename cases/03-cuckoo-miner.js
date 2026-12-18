@@ -11,6 +11,7 @@ CASES.push({
     title: 'The Cuckoo Miner',
     icon: '🐦',
     difficulty: 'medium',
+    requires: 'leaderboard-hack',
     xp: 300,
     hintCost: 0.05,
     summary: 'The school web server has slowed to a crawl and its fans are screaming. Something is secretly mining crypto-coins. Find it, stop it and work out how it keeps coming back.',
@@ -161,7 +162,8 @@ CASES.push({
             ],
             try: ['ps aux'],
             learn: '<code>ps aux</code> lists every process. The <b>PID</b> is its ID number, <b>%CPU</b> is how hard it\'s working. Normal programs use ~0-2%!',
-            clue: 'Look closely at its name and where it runs from. Evidence Board →',
+            clue: 'Look closely at its name and its PID.',
+            evidence: ['name', 'pid'],
             done: e => e.type === 'ps' && e.all
         },
         {
@@ -175,6 +177,8 @@ CASES.push({
             ],
             try: ['ls -a /var/tmp', `ls -la ${NEST}`],
             learn: 'Malware often copies the names of real system programs, like a cuckoo laying its egg in another bird\'s nest. 🐦 That\'s where the case name comes from!',
+            clue: 'You found the hiding place.',
+            evidence: ['dir'],
             done: e => e.type === 'ls' && e.path === NEST
         },
         {
@@ -188,7 +192,8 @@ CASES.push({
             ],
             try: [`cat ${NEST}/c.json`],
             learn: 'A mining <b>pool</b> is a server that collects the coins. Blocking its address stops the miner earning anything.',
-            clue: 'The pool address is evidence. Evidence Board →',
+            clue: 'The pool address is where the money goes.',
+            evidence: ['pool'],
             done: e => e.type === 'read' && e.path === `${NEST}/c.json`
         },
         {
@@ -202,7 +207,8 @@ CASES.push({
             ],
             try: ['ls /etc/cron.d', 'grep -r "font-cache" /etc'],
             learn: '<code>*/5 * * * *</code> in a cron file means "every 5 minutes". Attackers use cron so their program comes back even after you stop it!',
-            clue: 'That file is the restart timer. Evidence Board →',
+            clue: 'That file is the restart timer.',
+            evidence: ['cron'],
             done: e => (e.type === 'read' && e.path === '/etc/cron.d/sys-update') ||
                        (e.type === 'grep' && e.paths.includes('/etc/cron.d/sys-update') && e.lines.some(l => l.includes('update.sh')))
         },
@@ -222,7 +228,7 @@ CASES.push({
         {
             id: 'report', title: 'File your report', final: true,
             story: 'The server is cooling down. Time to tell Mr Okafor exactly what you found.',
-            task: 'Fill in the <b>Evidence Board</b> and press <b>Check evidence</b>.',
+            task: 'Answer any evidence questions that are still open to close the case.',
             tools: [],
             hints: ['Scroll up in the terminal, or press <kbd>↑</kbd> to re-run old commands.'],
             done: () => false

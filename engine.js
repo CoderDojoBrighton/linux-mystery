@@ -33,13 +33,36 @@ function saveProgress(p) {
 }
 let progress = loadProgress();
 
+// How far the student got in each case (objectives, hints, answers, commands typed)
+const caseKey = c => `linuxDetective.case.${c.id}`;
+function loadCaseState(c) {
+    try { return JSON.parse(localStorage.getItem(caseKey(c))); } catch { return null; }
+}
+function saveCaseState() {
+    if (!S) return;
+    const st = { done: [...S.done], hintLevel: S.hintLevel, hintsUsed: S.hintsUsed, solved: S.solved,
+        answers: S.evAns, skipped: [...S.evSkip], hist: S.hist.slice(-200), cwd: S.cwd, killed: S.killed };
+    try { localStorage.setItem(caseKey(S.c), JSON.stringify(st)); } catch { /* storage unavailable */ }
+}
+function clearCaseState(c) {
+    try { localStorage.removeItem(caseKey(c)); } catch { /* storage unavailable */ }
+}
+
+const FONT_KEY = 'linuxDetective.font';
+function loadFont() {
+    try { return Number(localStorage.getItem(FONT_KEY)) || 15; } catch { return 15; }
+}
+function saveFont(px) {
+    try { localStorage.setItem(FONT_KEY, String(px)); } catch { /* storage unavailable */ }
+}
+
 const totalXp = () => Object.values(progress.solved).reduce((s, r) => s + r.xp, 0);
 const rankFor = xp => RANKS.filter(([min]) => xp >= min).pop()[1];
+const caseById = id => CASES.find(x => x.id === id);
 
+// Each case can name the case that must be solved before it
 function isUnlocked(c) {
-    if (progress.teacher || c.difficulty === 'easy') return true;
-    const need = c.difficulty === 'medium' ? 'easy' : 'medium';
-    return CASES.some(x => x.difficulty === need && progress.solved[x.id]);
+    return progress.teacher || !c.requires || !!progress.solved[c.requires];
 }
 
 // =====================================================================
@@ -52,19 +75,42 @@ const escapeHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').r
 const parentOf = p => p.slice(0, p.lastIndexOf('/')) || '/';
 const baseOf = p => p.slice(p.lastIndexOf('/') + 1);
 const joinPath = (dir, name) => dir === '/' ? '/' + name : dir + '/' + name;
+const visibleLength = s => s.replace(/\x1b\[[\d;]*m/g, '').length;
+const wildcardRe = (pat, flags = '') =>
+    new RegExp('^' + escapeRe(pat).replace(/\\\*/g, '.*').replace(/\\\?/g, '.') + '$', flags);
+
+// Case intros are written with terminal colours; turn them into HTML for the briefing
+function ansiToHtml(text) {
+    let open = 0;
+    const html = escapeHtml(text).replace(/\x1b\[(\d+)m/g, (_, code) => {
+        if (code === '0') { const close = '</span>'.repeat(open); open = 0; return close; }
+        open++;
+        return `<span class="ansi-${code === '1' ? 'b' : code}">`;
+    });
+    return html + '</span>'.repeat(open);
+}
+
+function showBriefing() {
+    $('#briefing').classList.add('show');
+    $('#briefing-go').focus();
+}
+function closeBriefing() {
+    $('#briefing').classList.remove('show');
+    term?.focus();
+}
 
 // =====================================================================
 //  Command manual (help, man and the cheat sheet)
 // =====================================================================
 const MAN = {
     ls:      { desc: 'list files in a folder',         ex: 'ls -a',
-               man: 'ls: LiSt files\n\n  ls              list this folder\n  ls /var/log     list a different folder\n  ls -a           show ALL files, even hidden ones (names starting with .)\n  ls -l           long list: who owns each file, its size, when it changed\n  ls -la          both at once!' },
+               man: 'ls: LiSt files\n\n  ls              list this folder\n  ls /var/log     list a different folder\n  ls -a           show ALL files, even hidden ones (names starting with .)\n  ls -l           long list: who owns each file, its size, when it changed\n  ls -la          both at once!\n  ls *.txt        * means "anything": every name ending in .txt' },
     cd:      { desc: 'change directory (move)',        ex: 'cd /var/log',
-               man: 'cd: Change Directory\n\n  cd /var/log     go to /var/log\n  cd ..           go UP one folder\n  cd ~            go back to your home folder\n  cd              (on its own) also goes home\n\n  Paths starting with / begin at the very top of the computer.' },
+               man: 'cd: Change Directory\n\n  cd /var/log     go to /var/log\n  cd ..           go UP one folder (don\'t forget the space!)\n  cd ~            go back to your home folder\n  cd              (on its own) also goes home\n\n  Paths starting with / begin at the very top of the computer.' },
     pwd:     { desc: 'show which folder you\'re in',    ex: 'pwd',
                man: 'pwd: Print Working Directory\n\n  Tells you exactly which folder you are in. Handy when you get lost!' },
     cat:     { desc: 'show what\'s inside a file',      ex: 'cat case_file.txt',
-               man: 'cat: show a file\n\n  cat notes.txt          print the whole file\n  cat /etc/passwd        print a file somewhere else\n\n  Long file? Use head, tail or grep instead.' },
+               man: 'cat: show a file\n\n  cat notes.txt          print the whole file\n  cat /etc/passwd        print a file somewhere else\n  cat *.txt              print every .txt file here\n\n  Long file? Use head, tail or grep instead.' },
     grep:    { desc: 'search for words in files',       ex: 'grep "Failed" auth.log',
                man: 'grep: search inside files 🔍\n\n  grep "word" file       show lines containing word\n  grep -i "word" file    ignore capital letters\n  grep -n "word" file    show line numbers\n  grep -c "word" file    just COUNT matching lines\n  grep -v "word" file    show lines that DON\'T match\n  grep -r "word" folder  search every file in a folder\n\n  Pipes: send one command\'s output into grep with |\n  grep "Failed" auth.log | grep "root"' },
     head:    { desc: 'show the first lines of a file',  ex: 'head -n 5 auth.log',
@@ -87,8 +133,8 @@ const MAN = {
                man: 'echo: print text back to you.\n\n  echo "I am a detective"' },
     clear:   { desc: 'clear the screen',                ex: 'clear',
                man: 'clear: wipe the screen clean. (Shortcut: Ctrl+L)' },
-    evidence:{ desc: 'see or fill in the evidence board', ex: 'evidence',
-               man: 'evidence: your evidence board, right here in the terminal\n\n  evidence                 show the board and what you\'ve filled in\n  evidence 1 my answer     put "my answer" into box 1 and check it\n\n  You can also fill it in on the Evidence tab on the right.' },
+    evidence:{ desc: 'see or answer the evidence questions', ex: 'evidence',
+               man: 'evidence: your evidence board, right here in the terminal\n\n  evidence                 show every question and what you\'ve found\n  evidence 1 my answer     answer question 1 with "my answer"\n\n  You can also type answers into the Objectives panel on the right.' },
     hint:    { desc: 'get a hint for your objective',     ex: 'hint',
                man: 'hint: reveals the next hint for your current objective.' },
     man:     { desc: 'read the manual for a command',   ex: 'man grep',
@@ -131,9 +177,12 @@ function newState(c) {
     const procs = (c.procs || DEFAULT_PROCS).map(p => ({ ...p }));
     procs.push({ user: c.user, pid: 5120, cpu: 0.0, mem: 0.1, cmd: '-bash', mine: true });
     return {
-        c, tree: buildTree(c), procs,
-        cwd: c.home, input: '', hist: [], histIdx: 0, busy: false,
-        done: new Set(), hintLevel: {}, hintsUsed: 0, pending: [], lastLearned: null, solved: false
+        c, tree: buildTree(c), procs, killed: [],
+        cwd: c.home, hist: [], histIdx: 0, busy: false,
+        input: '', cursor: 0,      // the command being typed, and where the cursor is in it
+        promptLen: 0, cur: 0,      // prompt width, and where the terminal's cursor really is
+        done: new Set(), hintLevel: {}, hintsUsed: 0, pending: [], lastLearned: null, solved: false,
+        evOk: new Set(), evAns: {}, evTip: {}, evSkip: new Set(), nudged: new Set()
     };
 }
 
@@ -173,17 +222,48 @@ const printErr = msg => print(`${C.red}${msg}${C.r}`);
 // =====================================================================
 //  Parsing
 // =====================================================================
+// Splits a command into words. Each word remembers whether it has an unquoted * or ?
 function tokenize(s) {
     const out = [];
-    let cur = '', quote = null, has = false;
+    let cur = '', quote = null, has = false, glob = false;
     for (const ch of s) {
         if (quote) { if (ch === quote) quote = null; else cur += ch; }
         else if (ch === '"' || ch === "'") { quote = ch; has = true; }
-        else if (/\s/.test(ch)) { if (cur || has) { out.push(cur); cur = ''; has = false; } }
-        else cur += ch;
+        else if (/\s/.test(ch)) {
+            if (cur || has) out.push({ v: cur, glob });
+            cur = ''; has = false; glob = false;
+        }
+        else { if (ch === '*' || ch === '?') glob = true; cur += ch; }
     }
-    if (cur || has) out.push(cur);
+    if (cur || has) out.push({ v: cur, glob });
     return out;
+}
+
+// Expand a wildcard like *.txt or /var/log/*.log into the matching paths (like bash does)
+function expandGlob(pat) {
+    let p = pat;
+    if (p === '~' || p.startsWith('~/')) p = S.c.home + p.slice(1);
+    const abs = p.startsWith('/');
+    let found = [{ path: abs ? '/' : S.cwd, shown: abs ? '/' : '' }];
+    for (const seg of p.split('/')) {
+        if (!seg) continue;
+        const next = [];
+        for (const { path, shown } of found) {
+            const step = n => ({
+                path: n === '..' ? parentOf(path) : n === '.' ? path : joinPath(path, n),
+                shown: !shown ? n : shown.endsWith('/') ? shown + n : shown + '/' + n
+            });
+            if (!/[*?]/.test(seg)) { const s = step(seg); if (node(s.path)) next.push(s); continue; }
+            const dir = node(path);
+            if (!dir || dir.type !== 'dir') continue;
+            const re = wildcardRe(seg);
+            [...dir.children].sort()
+                .filter(n => re.test(n) && (seg.startsWith('.') || !n.startsWith('.')))
+                .forEach(n => next.push(step(n)));
+        }
+        found = next;
+    }
+    return found.map(x => x.shown);
 }
 
 function splitPipes(s) {
@@ -234,6 +314,20 @@ function getText(rest, stdin, cmd) {
     return { err: `${cmd}: which file? Example: ${cmd} /var/log/syslog` };
 }
 
+// Run fn on one file (or the pipe), or on several files with a "==> name <==" header each
+function eachText(cmd, rest, stdin, fn) {
+    if (rest.length <= 1) {
+        const src = getText(rest, stdin, cmd);
+        return src.err ? src : { out: fn(src.text) };
+    }
+    const outs = [], errs = [];
+    for (const r of rest) {
+        const src = getText([r], null, cmd);
+        if (src.err) errs.push(src.err); else outs.push(`==> ${r} <==\n` + fn(src.text));
+    }
+    return { out: outs.join('\n\n'), err: errs.join('\n') || undefined };
+}
+
 function displayPath(arg, base, p) {
     if (p === base) return arg;
     const rel = p.slice(base === '/' ? 1 : base.length + 1);
@@ -254,6 +348,28 @@ function ownerOf(path) {
     return m ? m[1] : 'root';
 }
 
+// Format a list of { name, path } the way ls does (short or long)
+function lsFormat(entries, long) {
+    if (!entries.length) return { out: '', display: '' };
+    if (!long) {
+        return {
+            out: entries.map(e => e.name).join('\n'),
+            display: entries.map(e => colourName(e.name, e.path)).join('  ')
+        };
+    }
+    const rows = entries.map(e => {
+        const en = node(e.path), m = S.c.meta?.[e.path] || {}, isDir = en.type === 'dir';
+        const mode = m.mode || (isDir ? 'drwxr-xr-x' : '-rw-r--r--');
+        const owner = (m.owner || ownerOf(e.path)).padEnd(9);
+        const group = (m.group || m.owner || ownerOf(e.path)).padEnd(11);
+        const size = String(m.size ?? (isDir ? 4096 : en.content.length)).padStart(6);
+        const date = m.date || 'Sep 14 10:02';
+        const prefix = `${mode} 1 ${owner} ${group} ${size} ${date} `;
+        return { plain: prefix + e.name, display: prefix + colourName(e.name, e.path) };
+    });
+    return { out: rows.map(r => r.plain).join('\n'), display: rows.map(r => r.display).join('\n') };
+}
+
 // =====================================================================
 //  Commands
 // =====================================================================
@@ -261,7 +377,7 @@ const COMMANDS = {
     help() {
         const lines = [`${C.b}${C.cyan}Commands you can use:${C.r}`, ''];
         for (const [name, m] of Object.entries(MAN)) {
-            lines.push(`  ${C.green}${name.padEnd(9)}${C.r}${m.desc.padEnd(32)}${C.dim}e.g. ${m.ex}${C.r}`);
+            lines.push(`  ${C.green}${name.padEnd(9)}${C.r}${m.desc.padEnd(38)}${C.dim}e.g. ${m.ex}${C.r}`);
         }
         lines.push('', `Want to know more? Type ${C.yellow}man${C.r} and a command name, e.g. ${C.yellow}man grep${C.r}`);
         lines.push(`Pro tip: chain commands with a pipe ${C.yellow}|${C.r}   e.g. ${C.yellow}grep "error" syslog | wc -l${C.r}`);
@@ -290,68 +406,53 @@ const COMMANDS = {
         if (!args.length) {
             const lines = [`${C.b}${C.cyan}🗂  EVIDENCE BOARD${C.r}`, ''];
             list.forEach((f, i) => {
-                const v = $('#evin-' + f.id).value.trim();
-                const ok = $('#evbox-' + f.id).classList.contains('ok');
-                const status = ok ? `${C.green}✔ ${v}${C.r}` : v ? `${C.red}✖ ${v}${C.r}` : `${C.dim}(empty)${C.r}`;
+                const status = S.evOk.has(f.id) ? `${C.green}✔ ${S.evAns[f.id]}${C.r}` : `${C.dim}(not found yet)${C.r}`;
                 lines.push(`  ${C.yellow}${String(i + 1).padStart(2)}.${C.r} ${f.bonus ? `${C.yellow}BONUS:${C.r} ` : ''}${cleanLabel(f)}`);
                 lines.push(`      ${status}`);
             });
-            lines.push('', `To add evidence, type ${C.yellow}evidence${C.r}, the box number, then your answer. For example:`,
+            lines.push('', `To answer, type ${C.yellow}evidence${C.r}, the question number, then your answer. For example:`,
                        `  ${C.green}evidence 1 your-answer${C.r}`);
             return { out: lines.join('\n') };
         }
         const n = parseInt(args[0], 10);
         const f = list[n - 1];
-        if (!f) return { err: `evidence: pick a box number from 1 to ${list.length}. Type evidence to see the board.` };
+        if (!f) return { err: `evidence: pick a question number from 1 to ${list.length}. Type evidence to see them all.` };
         const answer = args.slice(1).join(' ').trim();
         if (!answer) return { err: `evidence: what's your answer? Example: evidence ${n} your-answer` };
-        const inp = $('#evin-' + f.id);
-        if (inp.readOnly) return { out: `${C.green}✔ Already solved: ${inp.value}${C.r}` };
-        inp.value = answer;
-        const res = checkEvidence();
-        if (res[f.id] === 'ok') {
-            const left = list.filter(x => !x.bonus && res[x.id] !== 'ok').length;
+        if (S.evOk.has(f.id)) return { out: `${C.green}✔ Already found: ${S.evAns[f.id]}${C.r}` };
+        if (submitAnswer(f.id, answer) === 'ok') {
+            const left = list.filter(x => !x.bonus && !S.evOk.has(x.id)).length;
             return { out: `${C.green}${C.b}✔ Correct!${C.r} ${cleanLabel(f)}: ${C.green}${answer}${C.r}` +
                 (left ? `\n${C.dim}${left} main answer${left > 1 ? 's' : ''} still to find.${C.r}` : '') };
         }
-        return { out: `${C.red}✖ Not quite.${C.r} ${$('#evbox-' + f.id).querySelector('.ev-tip').textContent}` };
+        return { out: `${C.red}✖ Not quite.${C.r} ${S.evTip[f.id] || ''}` };
     },
 
     ls(args) {
         const { flags, rest } = parseFlags(args);
         const all = flags.has('a'), long = flags.has('l');
-        const target = rest[0] || '.';
-        const p = resolve(target), n = node(p);
-        if (!n) return { err: `ls: cannot access '${target}': No such file or directory` };
-
-        let entries;
-        if (n.type === 'file') entries = [{ name: target, path: p }];
-        else {
-            let names = [...n.children].sort();
+        const targets = rest.length ? rest : ['.'];
+        const errs = [], files = [], dirs = [];
+        for (const t of targets) {
+            const p = resolve(t), n = node(p);
+            if (!n) errs.push(`ls: cannot access '${t}': No such file or directory`);
+            else if (n.type === 'file') { files.push({ name: t, path: p }); emit({ type: 'ls', path: p, all, long }); }
+            else dirs.push({ t, p });
+        }
+        const blocks = [];
+        if (files.length) blocks.push(lsFormat(files, long));
+        for (const { t, p } of dirs) {
+            let names = [...node(p).children].sort();
             if (!all) names = names.filter(x => !x.startsWith('.'));
-            entries = names.map(x => ({ name: x, path: joinPath(p, x) }));
+            const entries = names.map(x => ({ name: x, path: joinPath(p, x) }));
             if (all) entries.unshift({ name: '.', path: p }, { name: '..', path: parentOf(p) });
+            emit({ type: 'ls', path: p, all, long });
+            const b = lsFormat(entries, long);
+            if (targets.length > 1) { b.out = `${t}:\n${b.out}`; b.display = `${C.b}${t}:${C.r}\n${b.display}`; }
+            blocks.push(b);
         }
-        emit({ type: 'ls', path: p, all, long });
-        if (!entries.length) return {};
-
-        if (!long) {
-            return {
-                out: entries.map(e => e.name).join('\n'),
-                display: entries.map(e => colourName(e.name, e.path)).join('  ')
-            };
-        }
-        const rows = entries.map(e => {
-            const en = node(e.path), m = S.c.meta?.[e.path] || {}, isDir = en.type === 'dir';
-            const mode = m.mode || (isDir ? 'drwxr-xr-x' : '-rw-r--r--');
-            const owner = (m.owner || ownerOf(e.path)).padEnd(9);
-            const group = (m.group || m.owner || ownerOf(e.path)).padEnd(11);
-            const size = String(m.size ?? (isDir ? 4096 : en.content.length)).padStart(6);
-            const date = m.date || 'Sep 14 10:02';
-            const prefix = `${mode} 1 ${owner} ${group} ${size} ${date} `;
-            return { plain: prefix + e.name, display: prefix + colourName(e.name, e.path) };
-        });
-        return { out: rows.map(r => r.plain).join('\n'), display: rows.map(r => r.display).join('\n') };
+        const join = k => blocks.map(b => b[k]).filter(Boolean).join(targets.length > 1 ? '\n\n' : '\n');
+        return { out: join('out'), display: join('display'), err: errs.join('\n') || undefined };
     },
 
     cd(args) {
@@ -382,28 +483,39 @@ const COMMANDS = {
 
     head(args, stdin) {
         const { n, rest } = parseCount(args);
-        const src = getText(rest, stdin, 'head');
-        if (src.err) return src;
-        return { out: src.text.split('\n').slice(0, n).join('\n') };
+        return eachText('head', rest, stdin, t => t.split('\n').slice(0, n).join('\n'));
     },
 
     tail(args, stdin) {
         const { n, rest } = parseCount(args);
-        const src = getText(rest, stdin, 'tail');
-        if (src.err) return src;
-        return { out: n > 0 ? src.text.split('\n').slice(-n).join('\n') : '' };
+        return eachText('tail', rest, stdin, t => n > 0 ? t.split('\n').slice(-n).join('\n') : '');
     },
 
     wc(args, stdin) {
         const { flags, rest } = parseFlags(args);
-        const src = getText(rest, stdin, 'wc');
-        if (src.err) return src;
-        const t = src.text;
-        const counts = [];
-        if (!flags.size || flags.has('l')) counts.push(t === '' ? 0 : t.split('\n').length);
-        if (!flags.size || flags.has('w')) counts.push(t.split(/\s+/).filter(Boolean).length);
-        if (!flags.size || flags.has('c')) counts.push(t.length);
-        return { out: counts.join(' ') + (src.name ? ' ' + src.name : '') };
+        const counts = t => {
+            const c = [];
+            if (!flags.size || flags.has('l')) c.push(t === '' ? 0 : t.split('\n').length);
+            if (!flags.size || flags.has('w')) c.push(t.split(/\s+/).filter(Boolean).length);
+            if (!flags.size || flags.has('c')) c.push(t.length);
+            return c;
+        };
+        if (rest.length <= 1) {
+            const src = getText(rest, stdin, 'wc');
+            if (src.err) return src;
+            return { out: counts(src.text).join(' ') + (src.name ? ' ' + src.name : '') };
+        }
+        const rows = [], errs = [];
+        let total = null;
+        for (const r of rest) {
+            const src = getText([r], null, 'wc');
+            if (src.err) { errs.push(src.err); continue; }
+            const c = counts(src.text);
+            total = total ? total.map((x, i) => x + c[i]) : c;
+            rows.push(c.join(' ') + ' ' + r);
+        }
+        if (total) rows.push(total.join(' ') + ' total');
+        return { out: rows.join('\n'), err: errs.join('\n') || undefined };
     },
 
     grep(args, stdin) {
@@ -474,7 +586,7 @@ const COMMANDS = {
         if (rest[0]) start = rest[0];
         const sp = resolve(start);
         if (!node(sp)) return { err: `find: '${start}': No such file or directory` };
-        const re = name ? new RegExp('^' + escapeRe(name).replace(/\\\*/g, '.*').replace(/\\\?/g, '.') + '$', ci ? 'i' : '') : null;
+        const re = name ? wildcardRe(name, ci ? 'i' : '') : null;
         const results = [], paths = [];
         walk(sp, p => {
             const n = node(p);
@@ -516,6 +628,7 @@ const COMMANDS = {
         if (proc.mine) return { err: '🚫 That\'s your own terminal! Stopping it would log you out.' };
         if (!proc.evil) return { err: `🚫 ${proc.cmd.split(' ')[0]} keeps the server running. Leave it alone, detective!` };
         S.procs = S.procs.filter(p => p !== proc);
+        S.killed.push(pid);
         emit({ type: 'kill', pid });
         return { out: `${C.green}Process ${pid} stopped.${C.r}` };
     },
@@ -549,13 +662,22 @@ function run(line) {
     for (const seg of segs) {
         const toks = tokenize(seg);
         if (!toks.length) { printErr('bash: syntax error near "|"'); return; }
-        const [name, ...args] = toks;
+        const name = toks[0].v;
+        // find does its own wildcard matching; everything else gets *.txt expanded like bash
+        const args = toks.slice(1).flatMap(t => {
+            if (!t.glob || name === 'find') return [t.v];
+            const m = expandGlob(t.v);
+            return m.length ? m : [t.v];
+        });
         const cmd = COMMANDS[name];
         if (!cmd) {
-            const guess = COMPLETABLE.find(c => levenshtein(c, name.toLowerCase()) <= 1);
             printErr(`bash: ${name}: command not found`);
-            print(guess ? `${C.dim}Did you mean ${C.r}${C.yellow}${guess}${C.r}${C.dim}?${C.r}`
-                        : `${C.dim}Type ${C.r}${C.yellow}help${C.r}${C.dim} to see the commands you can use.${C.r}`);
+            // "cd.." or "ls-a": a command name stuck to the next word
+            const glued = COMPLETABLE.find(c => name.startsWith(c) && /^[.\-/~]/.test(name.slice(c.length)));
+            const guess = COMPLETABLE.find(c => levenshtein(c, name.toLowerCase()) <= 1);
+            if (glued) print(`${C.dim}Did you mean ${C.r}${C.yellow}${glued} ${name.slice(glued.length)}${C.r}${C.dim}? Put a space after ${glued}.${C.r}`);
+            else print(guess ? `${C.dim}Did you mean ${C.r}${C.yellow}${guess}${C.r}${C.dim}?${C.r}`
+                             : `${C.dim}Type ${C.r}${C.yellow}help${C.r}${C.dim} to see the commands you can use.${C.r}`);
             return;
         }
         result = cmd(args, stdin) || {};
@@ -574,7 +696,7 @@ function ensureTerminal() {
         cursorBlink: true,
         convertEol: true,
         fontFamily: "'JetBrains Mono', Consolas, 'Courier New', monospace",
-        fontSize: 15,
+        fontSize: loadFont(),
         lineHeight: 1.15,
         scrollback: 3000,
         theme: {
@@ -608,17 +730,54 @@ function ensureTerminal() {
 
 function fit() { try { fitAddon?.fit(); } catch { /* not visible yet */ } }
 
-function setInput(s) {
-    term.write('\b \b'.repeat(S.input.length));
-    S.input = s;
-    term.write(s);
+// --- The command line. It can wrap over several rows, so every edit redraws it from the start.
+// Positions are counted in characters from the start of the typed command.
+function moveSeq(from, to) {
+    const cols = term.cols, a = S.promptLen + from, b = S.promptLen + to;
+    const up = Math.floor(a / cols) - Math.floor(b / cols);
+    return (up > 0 ? `\x1b[${up}A` : up < 0 ? `\x1b[${-up}B` : '') + '\r' + (b % cols ? `\x1b[${b % cols}C` : '');
 }
+
+function drawInput(text = S.input, cursor = text.length) {
+    let out = moveSeq(S.cur, 0) + text;
+    // At the exact end of a row the cursor would hang off the edge: step onto the next row
+    if (text.length && (S.promptLen + text.length) % term.cols === 0) out += '\r\n';
+    out += '\x1b[J' + moveSeq(text.length, cursor);
+    S.input = text;
+    S.cursor = S.cur = cursor;
+    term.write(out);
+}
+
+function showPrompt() {
+    const p = promptStr();
+    term.write(p);
+    S.promptLen = visibleLength(p);
+    S.cur = 0;
+    drawInput(S.input, S.cursor);
+}
+
+// Move below the command line, ready to print output
+function leaveInput() {
+    term.write(moveSeq(S.cur, S.input.length) + '\r\n');
+    S.cur = 0;
+}
+
+// Print something while the student is mid-typing, then give them their prompt back
+function printAbove(text) {
+    leaveInput();
+    print(text);
+    showPrompt();
+}
+
+const insertText = s => drawInput(S.input.slice(0, S.cursor) + s + S.input.slice(S.cursor), S.cursor + s.length);
+const setInput = s => drawInput(s, s.length);
 
 function submit() {
     const line = S.input;
+    leaveInput();
     S.input = '';
+    S.cursor = 0;
     $('#enter-badge').classList.remove('show');
-    term.write('\r\n');
     if (line.trim()) S.hist.push(line);
     S.histIdx = S.hist.length;
     S.inCommand = true;
@@ -632,11 +791,13 @@ function submit() {
     }
     S.inCommand = false;
     if (S.after) { print(S.after); S.after = null; }   // e.g. the CASE CLOSED banner
-    term.write(promptStr());
+    saveCaseState();
+    showPrompt();
 }
 
 function complete() {
-    const m = S.input.match(/^(.*?)(\S*)$/);
+    const left = S.input.slice(0, S.cursor);
+    const m = left.match(/^(.*?)(\S*)$/);
     const before = m[1], word = m[2];
     const isCmd = !before.trim() || /\|\s*$/.test(before);
     let prefix, cands;
@@ -655,47 +816,75 @@ function complete() {
             .map(n => ({ name: n, path: joinPath(dir, n), suffix: node(joinPath(dir, n)).type === 'dir' ? '/' : ' ' }));
     }
     if (!cands.length) return;
-
-    const insert = s => { S.input += s; term.write(s); };
-    if (cands.length === 1) return insert(cands[0].name.slice(prefix.length) + cands[0].suffix);
+    if (cands.length === 1) return insertText(cands[0].name.slice(prefix.length) + cands[0].suffix);
 
     let common = cands[0].name;
     for (const c of cands) while (!c.name.startsWith(common)) common = common.slice(0, -1);
-    if (common.length > prefix.length) insert(common.slice(prefix.length));
-    else term.write('\r\n' + cands.map(c => c.path ? colourName(c.name, c.path) : c.name).join('  ') + '\r\n' + promptStr() + S.input);
+    if (common.length > prefix.length) insertText(common.slice(prefix.length));
+    else printAbove(cands.map(c => c.path ? colourName(c.name, c.path) : c.name).join('  '));
 }
+
+const KEYS = {
+    '\x1b[A': 'up', '\x1bOA': 'up', '\x1b[B': 'down', '\x1bOB': 'down',
+    '\x1b[D': 'left', '\x1bOD': 'left', '\x1b[C': 'right', '\x1bOC': 'right',
+    '\x1b[H': 'home', '\x1bOH': 'home', '\x1b[1~': 'home', '\x01': 'home',
+    '\x1b[F': 'end', '\x1bOF': 'end', '\x1b[4~': 'end', '\x05': 'end',
+    '\x1b[3~': 'delete'
+};
 
 function onData(data) {
     if (!S || S.busy) return;
-    if (data === '\x1b[A' || data === '\x1bOA') {            // Up arrow
-        if (S.histIdx > 0) { S.histIdx--; setInput(S.hist[S.histIdx]); }
-        return;
-    }
-    if (data === '\x1b[B' || data === '\x1bOB') {            // Down arrow
-        if (S.histIdx < S.hist.length - 1) { S.histIdx++; setInput(S.hist[S.histIdx]); }
-        else { S.histIdx = S.hist.length; setInput(''); }
-        return;
+    switch (KEYS[data]) {
+        case 'up':
+            if (S.histIdx > 0) { S.histIdx--; setInput(S.hist[S.histIdx]); }
+            return;
+        case 'down':
+            if (S.histIdx < S.hist.length - 1) { S.histIdx++; setInput(S.hist[S.histIdx]); }
+            else { S.histIdx = S.hist.length; setInput(''); }
+            return;
+        case 'left':   if (S.cursor > 0) drawInput(S.input, S.cursor - 1); return;
+        case 'right':  if (S.cursor < S.input.length) drawInput(S.input, S.cursor + 1); return;
+        case 'home':   drawInput(S.input, 0); return;
+        case 'end':    drawInput(S.input, S.input.length); return;
+        case 'delete':
+            if (S.cursor < S.input.length) drawInput(S.input.slice(0, S.cursor) + S.input.slice(S.cursor + 1), S.cursor);
+            return;
     }
     if (data.startsWith('\x1b')) return;                     // ignore other special keys
+
+    // Typed or pasted text: collect ordinary characters and draw them in one go
+    let text = '';
+    const flush = () => { if (text) { insertText(text); text = ''; } };
     for (const ch of data) {
+        if (ch >= ' ' && ch !== '\x7f') { text += ch; continue; }
+        flush();
         if (ch === '\r') submit();
-        else if (ch === '\n') continue;
         else if (ch === '\x7f' || ch === '\b') {             // Backspace
-            if (S.input.length) { S.input = S.input.slice(0, -1); term.write('\b \b'); }
+            if (S.cursor > 0) drawInput(S.input.slice(0, S.cursor - 1) + S.input.slice(S.cursor), S.cursor - 1);
         }
         else if (ch === '\t') complete();
-        else if (ch === '\x03') { term.write('^C\r\n' + promptStr()); S.input = ''; }   // Ctrl+C
-        else if (ch === '\x0c') term.write('\x1b[2J\x1b[3J\x1b[H' + promptStr() + S.input); // Ctrl+L
-        else if (ch >= ' ') { S.input += ch; term.write(ch); }
+        else if (ch === '\x03') {                            // Ctrl+C
+            term.write(moveSeq(S.cur, S.input.length) + '^C\r\n');
+            S.input = ''; S.cursor = 0;
+            showPrompt();
+        }
+        else if (ch === '\x0c') { term.write('\x1b[2J\x1b[3J\x1b[H'); showPrompt(); }   // Ctrl+L
+        else if (ch === '\x15') drawInput(S.input.slice(S.cursor), 0);                   // Ctrl+U
     }
+    flush();
 }
 
 async function typeCommand(cmd) {
     if (!S || S.busy) return;
+    const st = S;
     S.busy = true;
     term.focus();
     setInput('');
-    for (const ch of cmd) { S.input += ch; term.write(ch); await sleep(22); }
+    for (const ch of cmd) {
+        if (S !== st) return;                // the student left the case mid-typing
+        insertText(ch);
+        await sleep(22);
+    }
     S.busy = false;
     $('#enter-badge').classList.add('show');
 }
@@ -703,34 +892,52 @@ async function typeCommand(cmd) {
 // =====================================================================
 //  Missions, hints & evidence
 // =====================================================================
-const currentMission = () => S.c.missions.find(m => !S.done.has(m.id));
+// Evidence questions an objective still needs (skipped bonus ones don't count)
+const evidenceNeeded = m => S.c.evidence.filter(f =>
+    (m.evidence || []).includes(f.id) && !S.evOk.has(f.id) && !S.evSkip.has(f.id));
+// Finished = the command worked and its evidence has been recorded
+const isFinished = m => S.done.has(m.id) && !evidenceNeeded(m).length;
+const currentMission = () => S.c.missions.find(m => !isFinished(m));
 
 function processEvents() {
     while (S.pending.length) {
         const e = S.pending.shift();
-        for (const m of S.c.missions) if (!S.done.has(m.id) && m.done(e)) completeMission(m);
+        // A friendly nudge when the student does something close to (but not quite) the objective
+        const cur = currentMission();
+        if (cur?.nudge && !S.done.has(cur.id) && !S.nudged.has(cur.id)) {
+            const n = cur.nudge(e);
+            if (n) { S.nudged.add(cur.id); print(`${C.magenta}💡 ${n}${C.r}`); }
+        }
+        for (const m of S.c.missions) {
+            if (S.done.has(m.id)) continue;
+            let ok = false;
+            try { ok = m.done(e); } catch (err) { console.error(`Mission ${m.id} check failed`, err); }
+            if (ok) completeMission(m);
+        }
     }
 }
 
 function completeMission(m) {
     S.done.add(m.id);
     if (!m.final) {
-        let msg = `\n${C.yellow}${C.b}★ OBJECTIVE COMPLETE: ${m.title}${C.r}`;
-        if (m.clue) {
-            msg += `\n${C.cyan}  ↳ ${m.clue}${C.r}`;
+        // An objective with evidence finishes once its answers are recorded (see submitAnswer)
+        const needsEvidence = evidenceNeeded(m).length > 0;
+        let msg = `\n${C.yellow}${C.b}★ ${needsEvidence ? 'CLUE FOUND' : 'OBJECTIVE COMPLETE'}: ${m.title}${C.r}`;
+        if (m.clue) msg += `\n${C.cyan}  ↳ ${m.clue}${C.r}`;
+        if (needsEvidence) {
+            msg += `\n${C.cyan}  📝  Type what you found into the Objectives panel → to unlock the next objective${C.r}`;
             if (!S.evTipShown) {
-                msg += `\n${C.dim}    Tip: type ${C.r}${C.yellow}evidence${C.r}${C.dim} to see or fill in the evidence board from here.${C.r}`;
+                msg += `\n${C.dim}     (or answer here: type ${C.r}${C.yellow}evidence${C.r}${C.dim} to see the questions)${C.r}`;
                 S.evTipShown = true;
             }
-            const tab = $('#tab-evidence');
-            tab.classList.remove('pulse');
-            void tab.offsetWidth;            // restart the animation
-            tab.classList.add('pulse');
+            showTab('mission');
         }
         print(msg);
-        toast(`★ Objective complete: ${m.title}`);
+        toast(`★ ${needsEvidence ? 'Clue found' : 'Objective complete'}: ${m.title}`);
+        maybeSolve();
     }
     if (m.learn) S.lastLearned = m;
+    saveCaseState();
     renderCasePanel(true);
 }
 
@@ -745,6 +952,7 @@ function revealHint(fromTerminal) {
     if (lvl < m.hints.length) {
         S.hintLevel[m.id] = lvl + 1;
         S.hintsUsed++;
+        saveCaseState();
         renderCasePanel();
         if (!fromTerminal) return;
         const text = m.hints[lvl].replace(/<[^>]+>/g, '');
@@ -763,49 +971,36 @@ function xpFor(bonusOk) {
 // Labels are numbered by the engine, so drop any "1. " the case wrote itself
 const cleanLabel = f => f.label.replace(/^\d+\.\s*/, '');
 
-function updateEvCount(ok, total) {
-    const el = $('#ev-count');
-    el.textContent = `${ok}/${total}`;
-    el.classList.toggle('all', ok === total);
+// Check one evidence answer and remember it. Returns 'ok', 'bad' or 'empty'
+function submitAnswer(id, value) {
+    const f = S.c.evidence.find(x => x.id === id);
+    const typed = String(value ?? '').trim(), v = typed.toLowerCase();
+    if (!f || !v) return 'empty';
+    delete S.evTip[id];
+    let res = 'bad';
+    if (f.check(v)) {
+        res = 'ok';
+        S.evOk.add(id);
+        S.evAns[id] = typed;
+        maybeSolve();
+    } else {
+        S.evTip[id] = '💡 ' + (f.tips?.[v] || f.tip);
+    }
+    saveCaseState();
+    renderCasePanel();
+    renderBonus();
+    return res;
 }
 
-// Check every filled-in answer. Returns { fieldId: 'ok' | 'bad' | 'empty' }
-function checkEvidence() {
-    const res = {};
-    let req = 0, reqOk = 0, bonusOk = 0, filled = 0;
-    const bonusTotal = S.c.evidence.filter(f => f.bonus).length;
-    for (const f of S.c.evidence) {
-        const inp = $('#evin-' + f.id), box = $('#evbox-' + f.id), tipEl = box.querySelector('.ev-tip');
-        const v = inp.value.trim().toLowerCase();
-        if (!f.bonus) req++;
-        box.classList.remove('ok', 'bad');
-        tipEl.textContent = '';
-        res[f.id] = 'empty';
-        if (!v) continue;
-        filled++;
-        if (f.check(v)) {
-            box.classList.add('ok');
-            inp.readOnly = true;
-            res[f.id] = 'ok';
-            f.bonus ? bonusOk++ : reqOk++;
-        } else {
-            box.classList.add('bad');
-            res[f.id] = 'bad';
-            tipEl.textContent = '💡 ' + (f.tips?.[v] || f.tip);
-        }
-    }
-    updateEvCount(reqOk, req);
-    const fb = $('#ev-feedback');
-    if (reqOk === req) {
-        fb.innerHTML = `<span style="color:var(--green)">✔ All main evidence correct!${bonusOk ? ` Plus ${bonusOk}/${bonusTotal} bonus ⭐` : ''}</span>`;
-        if (!S.solved) solve(bonusOk);
-        else recordResult(bonusOk);   // late bonus answers still count
-    } else if (!filled) {
-        fb.innerHTML = '<span class="small">Fill in at least one answer first.</span>';
-    } else {
-        fb.innerHTML = `<span style="color:var(--amber)">${reqOk}/${req} main answers correct. Keep investigating, detective!</span>`;
-    }
-    return res;
+// The case closes once every main answer is in and every objective is done.
+// After that, late bonus answers still add XP.
+function maybeSolve() {
+    const bonusOk = S.c.evidence.filter(x => x.bonus && S.evOk.has(x.id)).length;
+    const ready = S.c.evidence.every(x => x.bonus || S.evOk.has(x.id)) &&
+                  S.c.missions.every(m => m.final || S.done.has(m.id));
+    if (!ready) return;
+    if (!S.solved) solve(bonusOk);
+    else recordResult(bonusOk);
 }
 
 // Save the best result for this case; returns XP earned this time
@@ -827,24 +1022,32 @@ function solve(bonusOk) {
     const finalM = S.c.missions.find(m => m.final);
     if (finalM) completeMission(finalM);
     const after = totalXp();
+    const gained = after - before;
     const rank = rankFor(after);
+    // Replaying a solved case only adds XP if this attempt beat the old score
+    const xpText = gained > 0 ? `+${gained} XP` : `${xp} XP`;
 
-    const box = ['', ...asciiBox(['C A S E   C L O S E D', `+${xp} XP`], 44), ''].join('\r\n');
-    if (S.inCommand) S.after = box;   // solved by the "evidence" command: show after its output
-    else term.write('\r\n' + box + '\r\n' + promptStr() + S.input);
+    const box = ['', ...asciiBox(['C A S E   C L O S E D', xpText], 44), ''].join('\n');
+    if (S.inCommand) S.after = box;   // solved by a command: show it after that command's output
+    else printAbove(box);
 
     const newlyUnlocked = CASES.filter(c => wasLocked.includes(c.id) && isUnlocked(c));
     const bonusTotal = S.c.evidence.filter(f => f.bonus).length;
-    $('#modal-xp').textContent = `+${xp} XP`;
+    $('#modal-xp').textContent = xpText;
     $('#modal-rank').innerHTML = `Your rank: <b style="color:var(--amber)">${rank}</b>` +
         (rankFor(before) !== rank ? ' <span style="color:var(--green)">⬆ PROMOTED!</span>' : '');
     $('#modal-stats').innerHTML =
         `<div><b>${S.hist.length}</b>commands typed</div>` +
         `<div><b>${S.hintsUsed}</b>hints used</div>` +
         `<div><b>${bonusOk}/${bonusTotal}</b>bonus ⭐</div>`;
-    $('#modal-note').innerHTML = newlyUnlocked.length
-        ? `🔓 New case unlocked: <b>${newlyUnlocked.map(c => escapeHtml(c.title)).join(', ')}</b>`
-        : 'Missed some bonus evidence? Keep exploring and press Check again to earn more XP.';
+    const next = newlyUnlocked[0];
+    $('#modal-note').innerHTML = next
+        ? `🔓 New case unlocked: <b>${escapeHtml(next.title)}</b>`
+        : gained > 0 || !progress.solved[S.c.id]
+            ? 'Missed a bonus question? Answer it in the 🏆 Bonus tab to earn more XP.'
+            : `You've scored ${progress.solved[S.c.id].xp} XP on this case before, so your total stays the same. Use fewer hints or find more bonus evidence to beat it!`;
+    $('#modal-board').textContent = next ? `Next case: ${next.title} →` : 'Back to the case board';
+    $('#modal-board').href = next ? `#/case/${next.id}` : '#/';
     $('#modal').classList.add('show');
     confetti();
 }
@@ -854,8 +1057,9 @@ function solve(bonusOk) {
 // =====================================================================
 function renderCasePanel(animateLearned) {
     const ms = S.c.missions, total = ms.length;
-    $('#prog-fill').style.width = (S.done.size / total * 100) + '%';
-    $('#prog-count').textContent = `${S.done.size}/${total}`;
+    const finished = ms.filter(isFinished).length;
+    $('#prog-fill').style.width = (finished / total * 100) + '%';
+    $('#prog-count').textContent = `${finished}/${total}`;
 
     const L = S.lastLearned;
     $('#learned').innerHTML = L
@@ -871,47 +1075,125 @@ function renderCasePanel(animateLearned) {
         const lvl = S.hintLevel[cur.id] || 0;
         const hard = S.c.difficulty === 'hard';
         const showTry = cur.tutorial || (!hard && lvl >= cur.hints.length);
-        $('#mission').innerHTML = `<div class="card mission">
-            <div class="eyebrow">OBJECTIVE ${i + 1} OF ${total}</div>
-            <h2>${cur.title}</h2>
-            <p>${cur.story}</p>
-            <div class="task"><span class="task-label">YOUR TASK</span>${cur.task}</div>
-            ${cur.tools?.length ? `<div class="row"><span class="small">🧰 Useful commands:</span>${cur.tools.map(t =>
-                `<button class="chip" data-type="man ${t}" title="Click to read the manual for ${t}">${t}</button>`).join('')}</div>` : ''}
-            ${lvl ? `<ul class="hints">${cur.hints.slice(0, lvl).map(h => `<li>💡 ${h}</li>`).join('')}</ul>` : ''}
-            ${showTry && cur.try?.length ? `<div class="try"><span class="small">Click to type it, then press <kbd>Enter</kbd>:</span>
-                ${cur.try.map(c => `<button class="chip cmd" data-type="${escapeHtml(c)}">$ ${escapeHtml(c)}</button>`).join('')}</div>` : ''}
-            ${cur.final ? `<button class="chip goto-ev" data-tab="evidence">🗂 Open the Evidence tab →</button>
-                <p class="small">…or type <code>evidence</code> in the terminal.</p>` : ''}
-            ${lvl < cur.hints.length ? `<button class="hint-btn" data-hint>💡 ${lvl ? 'Another hint' : 'Need a hint?'} <span>(${cur.hints.length - lvl} left${hintCostText()})</span></button>` : ''}
-        </div>`;
+        const fields = pendingEvidence(cur);
+        keepTyped($('#mission'), () => {
+            if (fields.length) $('#mission').innerHTML = `<div class="card mission">
+                <div class="eyebrow">OBJECTIVE ${i + 1} OF ${total}</div>
+                <h2>${cur.title}</h2>
+                ${evidenceAskHtml(cur, fields)}
+            </div>`;
+            else $('#mission').innerHTML = `<div class="card mission">
+                <div class="eyebrow">OBJECTIVE ${i + 1} OF ${total}</div>
+                <h2>${cur.title}</h2>
+                <p>${cur.story}</p>
+                <div class="task"><span class="task-label">YOUR TASK</span>${cur.task}</div>
+                ${cur.tools?.length ? `<div class="row"><span class="small">🧰 Useful commands:</span>${cur.tools.map(t =>
+                    `<button class="chip" data-type="man ${t}" title="Click to read the manual for ${t}">${t}</button>`).join('')}</div>` : ''}
+                ${lvl ? `<ul class="hints">${cur.hints.slice(0, lvl).map(h => `<li>💡 ${h}</li>`).join('')}</ul>` : ''}
+                ${showTry && cur.try?.length ? `<div class="try"><span class="small">Click to type it, then press <kbd>Enter</kbd>:</span>
+                    ${cur.try.map(c => `<button class="chip cmd" data-type="${escapeHtml(c)}">$ ${escapeHtml(c)}</button>`).join('')}</div>` : ''}
+                ${lvl < cur.hints.length ? `<button class="hint-btn" data-hint>💡 ${lvl ? 'Another hint' : 'Need a hint?'} <span>(${cur.hints.length - lvl} left${hintCostText()})</span></button>` : ''}
+            </div>`;
+        });
     }
+
+    const found = S.c.evidence.filter(f => S.evOk.has(f.id));
+    $('#found').innerHTML = found.length ? `<div class="found"><b>🗂 Evidence Board</b><ul>${found.map(f =>
+        `<li>${f.bonus ? '⭐ ' : ''}${cleanLabel(f)} <span>${escapeHtml(S.evAns[f.id])}</span></li>`).join('')}</ul></div>` : '';
+
+    renderTaskBar(cur);
 
     // Compact progress dots: click a finished one to re-read what it taught
     $('#steps').innerHTML = ms.map((m, i) => {
-        const st = S.done.has(m.id) ? 'done' : m === cur ? 'current' : 'todo';
+        const st = isFinished(m) ? 'done' : m === cur ? 'current' : 'todo';
         const tip = `${i + 1}. ${m.title}` + (st === 'done' && m.learn ? ' (click to review)' : '');
         return `<li class="${st}"><button class="step" ${st === 'done' ? `data-step="${i}"` : 'tabindex="-1"'} title="${escapeHtml(tip)}">${st === 'done' ? '✔' : i + 1}</button></li>`;
     }).join('');
 }
 
+// Evidence the current objective is asking for: its own questions once its command has worked,
+// or, on the final report, any main question still unanswered
+function pendingEvidence(cur) {
+    if (cur.final) return S.solved ? [] : S.c.evidence.filter(f => !f.bonus && !S.evOk.has(f.id));
+    return S.done.has(cur.id) ? evidenceNeeded(cur) : [];
+}
+
+// One evidence question with its answer box. `where` keeps the ids unique per panel
+function evQuestionHtml(f, where, canSkip) {
+    return `<div class="ev-q">
+        <label for="${where}-${f.id}">${f.bonus ? '⭐ BONUS: ' : ''}${cleanLabel(f)}</label>
+        <span class="ev-q-row">
+            <input id="${where}-${f.id}" data-ev-input="${f.id}" placeholder="${escapeHtml(f.ph || '')}" autocomplete="off" spellcheck="false">
+            <button class="tb-btn run" data-ev-save="${f.id}">✔ Check</button>
+            ${canSkip ? `<button class="tb-btn" data-ev-skip="${f.id}" title="Bonus questions are optional">Skip</button>` : ''}
+        </span>
+        ${S.evTip[f.id] ? `<div class="ev-tip">${escapeHtml(S.evTip[f.id])}</div>` : ''}
+    </div>`;
+}
+
+function evidenceAskHtml(cur, fields) {
+    return `<div class="ev-ask">
+        <div class="eyebrow">📝 RECORD YOUR EVIDENCE</div>
+        <p>${cur.final ? 'Answer these to close the case.' : '✅ You found a clue! Look back at the terminal and type what you found to unlock the next objective.'}</p>
+        ${fields.map(f => evQuestionHtml(f, 'tbin', f.bonus)).join('')}
+    </div>`;
+}
+
+// Redraw a panel's evidence questions without losing anything half-typed
+function keepTyped(panel, draw) {
+    const typed = {};
+    panel.querySelectorAll('[data-ev-input]').forEach(x => { typed[x.id] = x.value; });
+    draw();
+    Object.entries(typed).forEach(([id, v]) => { const x = document.getElementById(id); if (x) x.value = v; });
+}
+
+// Check an answer typed into an objective card or the Bonus tab
+function saveEvidence(input) {
+    const panel = input.closest('[data-panel]');
+    const res = submitAnswer(input.dataset.evInput, input.value);
+    if (res === 'ok' && !S.solved) toast('🗂 Evidence recorded!');
+    if (res === 'empty') return;
+    const next = panel.querySelector('[data-ev-input]');
+    if (next) next.focus();
+    else if (!$('#modal').classList.contains('show')) term.focus();
+}
+
+// A short copy of the current objective, right above the terminal
+function renderTaskBar(cur) {
+    const bar = $('#task-bar'), ms = S.c.missions;
+    const fields = cur ? pendingEvidence(cur) : [];
+    const key = cur ? cur.id + (fields.length ? ':evidence' : '') : 'closed';
+    if (!cur) {
+        bar.innerHTML = `<div class="tb-main"><div class="eyebrow">🎉 CASE CLOSED</div>
+            <div class="tb-task">Brilliant work, Detective! Try the <a href="#" data-tab="bonus">🏆 bonus challenges</a> or head back to the <a href="#/">case board</a>.</div></div>`;
+    } else {
+        const lvl = S.hintLevel[cur.id] || 0;
+        bar.innerHTML = `<div class="tb-main">
+                <div class="eyebrow">🎯 OBJECTIVE ${ms.indexOf(cur) + 1} OF ${ms.length}<b>${cur.title}</b></div>
+                <div class="tb-task">${fields.length
+                    ? `📝 ${cur.final ? 'Answer' : 'You found a clue! Now type'} what you found in the <a href="#" data-tab="mission">Objectives panel →</a> ${cur.final ? 'to close the case' : 'to unlock the next objective'}.`
+                    : cur.task}</div>
+                ${lvl ? `<div class="tb-hint">💡 ${cur.hints[lvl - 1]}</div>` : ''}
+            </div>
+            <div class="tb-side">
+                ${lvl < cur.hints.length ? `<button class="hint-btn" data-hint>💡 ${lvl ? 'Another hint' : 'Hint'}</button>` : ''}
+                <button class="chip" data-tab="mission" title="Read the whole objective on the right">📜 Details</button>
+                <button class="chip" data-briefing title="Read the case story again">📁 Briefing</button>
+            </div>`;
+    }
+    // Flash it when a new objective appears
+    if (bar.dataset.key !== key) {
+        bar.dataset.key = key;
+        bar.classList.remove('new');
+        void bar.offsetWidth;
+        bar.classList.add('new');
+    }
+}
+
 function showTab(name) {
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
     document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== name; });
-    if (name === 'evidence') $('#tab-evidence').classList.remove('pulse');
     $('.tab-body').scrollTop = 0;
-}
-
-function renderEvidence() {
-    $('#evidence').innerHTML = S.c.evidence.map((f, i) => `
-        <label class="ev ${f.bonus ? 'bonus' : ''}" id="evbox-${f.id}">
-            <span class="ev-label">${i + 1}. ${f.bonus ? '⭐ BONUS: ' : ''}${cleanLabel(f)}</span>
-            <span class="ev-input"><input id="evin-${f.id}" placeholder="${escapeHtml(f.ph || '')}" autocomplete="off" spellcheck="false"><span class="ev-status"></span></span>
-            <span class="ev-tip"></span>
-        </label>`).join('');
-    S.c.evidence.forEach(f => $('#evin-' + f.id).addEventListener('keydown', e => { if (e.key === 'Enter') checkEvidence(); }));
-    $('#ev-feedback').innerHTML = '';
-    updateEvCount(0, S.c.evidence.filter(f => !f.bonus).length);
 }
 
 function renderCheats() {
@@ -921,10 +1203,19 @@ function renderCheats() {
 }
 
 function renderBonus() {
-    const b = S.c.bonus || [];
-    $('#tab-bonus').hidden = !b.length;
-    $('#bonus').innerHTML = b.map((x, i) => `<div class="bonus-item"><b>${i + 1}. ${x.title}</b> ${x.text}
-        ${x.cmd ? `<button class="chip cmd" data-type="${escapeHtml(x.cmd)}">$ ${escapeHtml(x.cmd)}</button>` : ''}</div>`).join('');
+    const b = S.c.bonus || [], qs = S.c.evidence.filter(f => f.bonus);
+    $('#tab-bonus').hidden = !b.length && !qs.length;
+    keepTyped($('#bonus'), () => {
+        $('#bonus').innerHTML = (qs.length ? `<div class="ev-ask">
+            <div class="eyebrow">⭐ BONUS QUESTIONS</div>
+            <p class="small">Each right answer adds 10% XP, even after the case is closed.</p>
+            ${qs.map(f => S.evOk.has(f.id)
+                ? `<div class="ev-q done">✔ ${cleanLabel(f)} <b>${escapeHtml(S.evAns[f.id])}</b></div>`
+                : evQuestionHtml(f, 'bnin', false)).join('')}
+        </div>` : '') +
+        b.map((x, i) => `<div class="bonus-item"><b>${i + 1}. ${x.title}</b> ${x.text}
+            ${x.cmd ? `<button class="chip cmd" data-type="${escapeHtml(x.cmd)}">$ ${escapeHtml(x.cmd)}</button>` : ''}</div>`).join('');
+    });
 }
 
 function asciiBox(lines, width) {
@@ -985,12 +1276,12 @@ function renderBoard() {
 function caseCard(c) {
     const solved = progress.solved[c.id];
     const locked = !isUnlocked(c);
-    const need = c.difficulty === 'medium' ? 'an Easy' : 'a Medium';
-    const foot = locked ? `<span>🔒 Solve ${need} case to unlock</span>`
+    const need = caseById(c.requires);
+    const foot = locked ? `<span>🔒 Solve “${escapeHtml(need?.title || 'the case before')}” to unlock</span>`
         : solved ? `<span>✔ Solved · ${solved.xp} XP${solved.stars ? ' ' + '⭐'.repeat(solved.stars) : ''}</span><span>Replay →</span>`
         : `<span>Start case →</span>`;
     return `<button class="case-card ${c.difficulty} ${solved ? 'solved' : ''} ${locked ? 'locked' : ''}" data-case="${c.id}" ${locked ? 'aria-disabled="true"' : ''}>
-        <div class="cc-top"><span class="badge ${c.difficulty}">${DIFFICULTIES[c.difficulty].label}</span><span class="cc-xp">${c.xp} XP</span></div>
+        <div class="cc-top"><span class="badge ${c.difficulty}">CASE ${CASES.indexOf(c) + 1} · ${DIFFICULTIES[c.difficulty].label}</span><span class="cc-xp">${c.xp} XP</span></div>
         ${solved ? '<span class="stamp">SOLVED</span>' : ''}
         <div class="cc-icon">${locked ? '🔒' : c.icon}</div>
         <h3>${escapeHtml(c.title)}</h3>
@@ -1006,12 +1297,34 @@ function caseCard(c) {
 function showBoard() {
     S = null;
     $('#modal').classList.remove('show');
+    $('#briefing').classList.remove('show');
     $('#case-view').hidden = true;
     $('#hdr-case').hidden = true;
     $('#board-view').hidden = false;
     $('#hdr-board').hidden = false;
     document.title = 'Linux Detective';
     renderBoard();
+}
+
+// Put back how far the student got last time
+function restoreCase(c) {
+    const saved = loadCaseState(c);
+    if (!saved) return;
+    S.done = new Set((saved.done || []).filter(id => c.missions.some(m => m.id === id)));
+    S.hintLevel = saved.hintLevel || {};
+    S.hintsUsed = saved.hintsUsed || 0;
+    S.solved = !!saved.solved;
+    S.evSkip = new Set(saved.skipped || []);
+    for (const f of c.evidence) {
+        const v = saved.answers?.[f.id];
+        if (v && f.check(v.trim().toLowerCase())) { S.evOk.add(f.id); S.evAns[f.id] = v; }
+    }
+    S.hist = saved.hist || [];
+    S.histIdx = S.hist.length;
+    if (saved.cwd && S.tree[saved.cwd]?.type === 'dir') S.cwd = saved.cwd;
+    S.killed = saved.killed || [];
+    S.procs = S.procs.filter(p => !S.killed.includes(p.pid));
+    S.evTipShown = S.evOk.size > 0;
 }
 
 function openCase(c) {
@@ -1028,35 +1341,44 @@ function openCase(c) {
     $('#tb-title').textContent = `${c.user}@${c.host}: bash`;
 
     S = newState(c);
+    restoreCase(c);
     ensureTerminal();
     term.reset();
     fit();
     renderCasePanel();
-    renderEvidence();
+    const story = `<p>${c.summary}</p>` + ansiToHtml(c.intro.join('\n'));
+    $('#briefing-title').textContent = c.title;
+    $('#briefing-body').innerHTML = story;
+    $('#briefing-text').innerHTML = story;
+    $('#briefing-card').open = true;
     renderCheats();
     renderBonus();
     $('#learned').innerHTML = '';
     $('#enter-badge').classList.remove('show');
-    $('#tab-evidence').classList.remove('pulse');
     showTab('mission');
 
+    const fresh = !S.done.size && !S.solved && !S.hist.length;
     const hintNote = c.hintCost ? `   ${C.dim}(hints cost ${Math.round(c.hintCost * 100)}% XP each)${C.r}` : '';
-    term.write([
+    print([
         ...asciiBox([c.title.toUpperCase().split('').join(' ').slice(0, 44), `${DIFFICULTIES[c.difficulty].label} CASE · ${c.xp} XP`], 46),
         '',
         ...c.intro.map(l => '  ' + l),
         '',
-        `  ${C.dim}Your objectives are in the panel on the right${C.r} ${C.cyan}→${C.r}`,
-        `  ${C.dim}Found a clue?${C.r} Type ${C.yellow}evidence${C.r} to fill in the evidence board.`,
+        `  ${C.dim}Your current objective is just above${C.r} ${C.cyan}↑${C.r}${C.dim}, with all the details on the right${C.r} ${C.cyan}→${C.r}`,
+        `  ${C.dim}Found a clue?${C.r} Type it into the Objectives panel, or type ${C.yellow}evidence${C.r} here.`,
         `  ${C.dim}New here?${C.r} Type ${C.yellow}help${C.r}.   ${C.dim}Stuck?${C.r} Type ${C.yellow}hint${C.r}.${hintNote}`,
-        '', ''
-    ].join('\r\n') + promptStr());
-    setTimeout(() => { fit(); term.focus(); }, 30);
+        ...(fresh ? [] : ['', `  ${C.green}Welcome back! ${c.missions.filter(isFinished).length}/${c.missions.length} objectives already done.${C.r} ${C.dim}(↻ Restart to start again)${C.r}`]),
+        ''
+    ].join('\n'));
+    showPrompt();
+    setTimeout(() => { fit(); if (!fresh) term.focus(); }, 30);
+    $('#briefing').classList.toggle('show', fresh);
+    if (fresh) setTimeout(() => $('#briefing-go').focus(), 40);
 }
 
 function route() {
     const m = location.hash.match(/^#\/case\/([\w-]+)/);
-    const c = m && CASES.find(x => x.id === m[1]);
+    const c = m && caseById(m[1]);
     if (c && isUnlocked(c)) openCase(c);
     else {
         if (m) history.replaceState(null, '', '#/');
@@ -1070,9 +1392,9 @@ function route() {
 document.addEventListener('click', e => {
     const card = e.target.closest('[data-case]');
     if (card) {
-        const c = CASES.find(x => x.id === card.dataset.case);
+        const c = caseById(card.dataset.case);
         if (c && isUnlocked(c)) location.hash = `#/case/${c.id}`;
-        else toast('🔒 Solve an easier case first!');
+        else toast('🔒 Solve the case before this one first!');
         return;
     }
     const t = e.target.closest('[data-type]');
@@ -1086,15 +1408,32 @@ document.addEventListener('click', e => {
         return;
     }
     if (e.target.closest('[data-hint]')) revealHint(false);
+    if (e.target.closest('[data-briefing]')) showBriefing();
+    const save = e.target.closest('[data-ev-save]');
+    if (save && S) saveEvidence(save.closest('.ev-q').querySelector('[data-ev-input]'));
+    const skip = e.target.closest('[data-ev-skip]');
+    if (skip && S) { S.evSkip.add(skip.dataset.evSkip); saveCaseState(); renderCasePanel(); term.focus(); }
 });
-$('#check-btn').addEventListener('click', checkEvidence);
+$('#briefing-go').addEventListener('click', closeBriefing);
+document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.dataset?.evInput && S) saveEvidence(e.target);
+    if (e.key === 'Escape' && $('#briefing').classList.contains('show')) closeBriefing();
+});
 $('#modal-close').addEventListener('click', () => { $('#modal').classList.remove('show'); term.focus(); });
-$('#restart').addEventListener('click', () => { if (S && confirm('Start this case again from the beginning?')) openCase(S.c); });
-$('#font-inc').addEventListener('click', () => { term.options.fontSize = Math.min(28, term.options.fontSize + 1); fit(); });
-$('#font-dec').addEventListener('click', () => { term.options.fontSize = Math.max(10, term.options.fontSize - 1); fit(); });
+$('#restart').addEventListener('click', () => {
+    if (S && confirm('Start this case again from the beginning?')) { clearCaseState(S.c); openCase(S.c); }
+});
+const setFontSize = px => { term.options.fontSize = px; saveFont(px); fit(); };
+$('#font-inc').addEventListener('click', () => setFontSize(Math.min(28, term.options.fontSize + 1)));
+$('#font-dec').addEventListener('click', () => setFontSize(Math.max(10, term.options.fontSize - 1)));
 $('#teacher-toggle').addEventListener('click', () => { progress.teacher = !progress.teacher; saveProgress(progress); renderBoard(); });
 $('#reset-progress').addEventListener('click', () => {
-    if (confirm('Forget all solved cases and XP?')) { progress = { solved: {}, teacher: progress.teacher }; saveProgress(progress); renderBoard(); }
+    if (confirm('Forget all solved cases and XP?')) {
+        progress = { solved: {}, teacher: progress.teacher };
+        saveProgress(progress);
+        CASES.forEach(clearCaseState);
+        renderBoard();
+    }
 });
 window.addEventListener('hashchange', route);
 
