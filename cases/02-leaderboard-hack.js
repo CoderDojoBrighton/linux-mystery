@@ -10,6 +10,12 @@ const board = rows => [
     ...rows.map(([name, score], i) => ` ${String(i + 1).padEnd(4)} ${name.padEnd(14)} ${String(score).padStart(8)}`)
 ].join('\n');
 
+// The Hall of Fame before the scores of 4 October
+const OLD = [
+    ['CodeQueen', 47800], ['PixelPanda', 46300], ['NeonNinja', 45120], ['ByteRider', 44870],
+    ['TurboTom', 42010], ['CaptainCoder', 41005], ['LagMonster', 39990], ['PriyaDrift', 39500]
+];
+// Everyone below CodeQueen after 4 October
 const REST = [
     ['PixelPanda', 48210], ['TurboTom', 47995], ['NeonNinja', 45120], ['ByteRider', 44870],
     ['PriyaDrift', 43300], ['CaptainCoder', 41005], ['LagMonster', 39990]
@@ -20,6 +26,7 @@ CASES.push({
     title: 'The Leaderboard Hack',
     icon: '🏎️',
     difficulty: 'easy',
+    requires: 'operation-null',
     xp: 150,
     hintCost: 0,
     summary: 'Someone is #1 on the Dojo Racer leaderboard with 9,999,999 points, but the top possible score is 50,000! Find out who cheated.',
@@ -45,7 +52,7 @@ CASES.push({
             '',
             ' Please find out:',
             '   1. The fake player name at #1',
-            '   2. Which user account edited the file',
+            '   2. Which user account changed the file',
             '   3. What time it was edited',
             '   4. Who SHOULD be at #1',
             '',
@@ -68,8 +75,8 @@ CASES.push({
         ].join('\n'),
         [`${GAME}/config.txt`]: `MAX_SCORE=50000\nLEADERBOARD=${GAME}/leaderboard.txt\nBACKUP_DIR=${GAME}/backups\nBACKUP_TIME=00:00 every night`,
         [`${GAME}/leaderboard.txt`]: board([['L33T_SP33D', 9999999], ...REST]),
-        [`${GAME}/backups/leaderboard_2026-10-03.bak`]: board([['CodeQueen', 47800], ['PixelPanda', 46300], ...REST.slice(1)]),
-        [`${GAME}/backups/leaderboard_2026-10-04.bak`]: board([['CodeQueen', 49150], ...REST]),
+        [`${GAME}/backups/leaderboard_2026-10-03.bak`]: board(OLD.map(([n, s]) => [n, n === 'NeonNinja' ? 43870 : s]).sort((a, b) => b[1] - a[1])),
+        [`${GAME}/backups/leaderboard_2026-10-04.bak`]: board(OLD),
         [`${GAME}/backups/leaderboard_2026-10-05.bak`]: board([['CodeQueen', 49150], ...REST]),
         [`${GAME}/assets/car.png`]: '(image data - not readable as text)',
         [`${GAME}/assets/track.png`]: '(image data - not readable as text)',
@@ -77,6 +84,7 @@ CASES.push({
         '/tmp/lb_copy.txt': board([['CodeQueen', 49150], ...REST]),
 
         '/var/log/game.log': [
+            '2026-10-04 11:30:18 SCORE player=PixelPanda points=48210 track=Lanes',
             '2026-10-04 15:02:44 SCORE player=TurboTom points=47995 track=Seafront',
             '2026-10-04 15:40:12 SCORE player=PriyaDrift points=43300 track=Pier',
             '2026-10-04 16:22:10 SCORE player=CodeQueen points=49150 track=Seafront',
@@ -88,7 +96,7 @@ CASES.push({
 
         '/home/sam/todo.txt': [
             '- add a new track (Brighton Pier at night?)',
-            '- fix leaderboard permissions: right now ANY user can edit it!!',
+            '- fix the game folder permissions: right now ANY user can change files in it!!',
             '- make backups run every hour, not just at midnight'
         ].join('\n'),
         '/home/sam/.bash_history': `cd ${GAME}\npython3 game.py\nls -l\nexit`,
@@ -97,7 +105,9 @@ CASES.push({
             `ls ${GAME}`,
             `cat ${GAME}/leaderboard.txt`,
             `cp ${GAME}/leaderboard.txt /tmp/lb_copy.txt`,
-            `nano ${GAME}/leaderboard.txt`,
+            `cp ${GAME}/leaderboard.txt ~/new_board.txt`,
+            'nano ~/new_board.txt',
+            `mv ~/new_board.txt ${GAME}/leaderboard.txt`,
             `cat ${GAME}/leaderboard.txt`,
             'exit'
         ].join('\n'),
@@ -127,7 +137,8 @@ CASES.push({
     },
     dirs: ['/root'],
     meta: {
-        [`${GAME}/leaderboard.txt`]: { mode: '-rw-rw-rw-', owner: 'max', group: 'players', date: 'Oct  5 18:42' },
+        [GAME]: { mode: 'drwxrwxrwx', owner: 'sam', date: 'Oct  5 18:42' },
+        [`${GAME}/leaderboard.txt`]: { mode: '-rw-rw-r--', owner: 'max', group: 'max', date: 'Oct  5 18:42' },
         [`${GAME}/game.py`]: { mode: '-rwxr-xr-x', owner: 'sam', date: 'Sep 20 14:10' },
         [`${GAME}/README.txt`]: { owner: 'sam', date: 'Sep 20 14:10' },
         [`${GAME}/config.txt`]: { owner: 'sam', date: 'Sep 20 14:12' },
@@ -169,12 +180,13 @@ CASES.push({
             hints: ['<code>head -n 5 file</code> shows the first 5 lines of a file.'],
             try: [`head -n 5 ${GAME}/leaderboard.txt`],
             learn: '<code>head</code> shows the <b>start</b> of a file and <code>tail</code> shows the <b>end</b>. Super handy for big files!',
-            clue: 'That\'s the fake name. Add it to the Evidence Board →',
+            clue: 'That\'s the fake name. Copy it exactly!',
+            evidence: ['fake'],
             done: e => e.type === 'read' && e.path === `${GAME}/leaderboard.txt`
         },
         {
             id: 'who', title: 'Who changed it?',
-            story: 'Linux secretly records who <b>owns</b> each file and when it was last <b>changed</b>. Time to use the long listing!',
+            story: 'Linux secretly records who <b>owns</b> each file and when it was last <b>changed</b>. The game admin, Sam, made every file in this folder... so they should all belong to him. Time to use the long listing!',
             task: 'Show the <b>long</b> details of the files in the game folder. Who owns <code>leaderboard.txt</code>, and when was it changed?',
             tools: ['ls'],
             hints: [
@@ -182,8 +194,9 @@ CASES.push({
                 'Run <code>ls -l</code> inside the game folder. The 3rd column is the owner, and the date/time is just before the name.'
             ],
             try: [`ls -l ${GAME}`],
-            learn: 'In <code>ls -l</code>, <code>rw-rw-rw-</code> means <b>everyone</b> can read and write the file. That\'s how the cheater got in!',
-            clue: 'Owner and time found. Evidence Board →',
+            learn: 'The owner of a file is whoever <b>created</b> it. Every file here should belong to sam, but <code>leaderboard.txt</code> belongs to someone else: they swapped in a brand new copy of the file! Sam left the game folder open (<code>drwxrwxrwx</code>) so <b>anyone</b> could do that.',
+            clue: 'One file doesn\'t belong to sam. Who owns it, and when was it changed?',
+            evidence: ['user', 'time'],
             done: e => e.type === 'ls' && e.path === GAME && e.long
         },
         {
@@ -198,7 +211,8 @@ CASES.push({
             ],
             try: ['find / -name "*.bak"', `cat ${GAME}/backups/leaderboard_2026-10-05.bak`],
             learn: '<code>find</code> searches the whole computer for files by name. The <code>*</code> means "anything", so <code>*.bak</code> matches every file ending in .bak.',
-            clue: 'Now you know the real champion. Evidence Board →',
+            clue: 'Now you know the real champion.',
+            evidence: ['real', 'score'],
             done: e => e.type === 'read' && (e.path.startsWith(`${GAME}/backups/`) || e.path === '/tmp/lb_copy.txt')
         },
         {
@@ -218,7 +232,7 @@ CASES.push({
         {
             id: 'report', title: 'File your report', final: true,
             story: 'Case nearly closed! Let\'s get Sam the facts.',
-            task: 'Fill in the <b>Evidence Board</b> below and press <b>Check evidence</b>.',
+            task: 'Answer any evidence questions that are still open to close the case.',
             tools: [],
             hints: [
                 'All the answers are in output you\'ve already seen. Scroll up!',
@@ -236,12 +250,11 @@ CASES.push({
             tips: { codequeen: 'CodeQueen is the REAL champion. Who is at #1 on the current leaderboard?' }
         },
         {
-            id: 'user', label: '2. User account that edited the file', ph: 'e.g. bob',
+            id: 'user', label: '2. User account that changed the file', ph: 'e.g. bob',
             check: v => v === 'max',
             tip: 'Run ls -l in the game folder. The owner column comes after the permissions.',
             tips: {
-                sam: 'Sam owns most files because he\'s the admin, but check who owns leaderboard.txt.',
-                players: 'That\'s the group. The owner is the column just before it.'
+                sam: 'Sam owns most files because he\'s the admin, but check who owns leaderboard.txt.'
             }
         },
         {

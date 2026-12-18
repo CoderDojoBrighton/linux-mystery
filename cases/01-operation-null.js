@@ -187,7 +187,10 @@ CASES.push({
             ],
             try: ['grep "Failed" /var/log/auth.log'],
             learn: '<code>grep</code> is the detective\'s magnifying glass 🔍. It filters a huge file down to just the lines that match.',
-            clue: 'One IP address failed again and again. Add it to the Evidence Board →',
+            clue: 'One IP address failed again and again.',
+            evidence: ['ip'],
+            nudge: e => e.type === 'read' && e.path === '/var/log/auth.log' &&
+                'That\'s a LOT of lines to read! Detectives use grep to show only the lines they need. Try: grep "Failed" /var/log/auth.log',
             done: e => e.type === 'grep' && e.lines.some(l => l.includes('Failed password') && l.includes(IP))
         },
         {
@@ -201,7 +204,8 @@ CASES.push({
             ],
             try: ['grep "Accepted" /var/log/auth.log'],
             learn: 'Lots of failures followed by a success, all from a strange IP, is the classic sign of a <b>brute-force attack</b>. 🚨',
-            clue: 'You found the account they broke into. Add it to the Evidence Board →',
+            clue: 'You found the account they broke into.',
+            evidence: ['user'],
             done: e => e.type === 'grep' && e.lines.some(l => l.includes('Accepted password for guest'))
         },
         {
@@ -229,7 +233,8 @@ CASES.push({
             ],
             try: ['cat /home/guest/.bash_history'],
             learn: 'Hackers delete logs to hide, but there\'s almost always another trace somewhere. That\'s why investigators check <i>everything</i>.',
-            clue: 'Two clues: the file they downloaded (wget) and the log they deleted (rm). Evidence Board →',
+            clue: 'Two clues: the file they downloaded (wget) and the log they deleted (rm).',
+            evidence: ['backdoor', 'deleted'],
             done: e => e.type === 'read' && e.path === '/home/guest/.bash_history'
         },
         {
@@ -245,12 +250,13 @@ CASES.push({
             try: ['ls -l /var/www/html', 'cat /var/www/html/uploader.php'],
             learn: 'A <b>backdoor</b> is a secret way back in. This one lets the hacker run commands from a web browser, even after the password is changed!',
             clue: 'The hacker signed their work! That\'s bonus evidence ⭐',
+            evidence: ['codename'],
             done: e => e.type === 'read' && e.path === '/var/www/html/uploader.php'
         },
         {
             id: 'report', title: 'File your report', final: true,
             story: 'You\'ve got everything you need. Time to write it up.',
-            task: 'Fill in the <b>Evidence Board</b> below and press <b>Check evidence</b>.',
+            task: 'Answer any evidence questions that are still open to close the case.',
             tools: [],
             hints: [
                 'All the answers are in output you\'ve already seen. Scroll up in the terminal!',

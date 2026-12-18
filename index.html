@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Linux Detective</title>
+    <meta name="description" content="A detective game for CoderDojo Brighton: solve cyber-crime mysteries with real Linux commands.">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🕵️</text></svg>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Press+Start+2P&display=swap" rel="stylesheet">
@@ -55,9 +57,9 @@
         </div>
 
         <div class="how">
-            <div><span>📁</span><b>1. Pick a case</b>Start with Easy. Solving cases unlocks harder ones.</div>
+            <div><span>📁</span><b>1. Pick a case</b>Start with case 1. Solving a case unlocks the next one.</div>
             <div><span>⌨️</span><b>2. Investigate</b>Use commands like <code>ls</code>, <code>cat</code> and <code>grep</code> in the terminal to hunt for clues.</div>
-            <div><span>🏆</span><b>3. Close the case</b>Fill in the evidence board to earn XP. Fewer hints means more XP!</div>
+            <div><span>🏆</span><b>3. Close the case</b>Record the evidence you find to earn XP. Fewer hints means more XP!</div>
         </div>
 
         <div id="tiers"></div>
@@ -73,6 +75,7 @@
 <!-- ======================= CASE VIEW ======================= -->
 <main id="case-view" hidden>
     <section id="term-wrap">
+        <div id="task-bar" aria-live="polite"></div>
         <div class="term-window">
             <div class="term-titlebar">
                 <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
@@ -84,17 +87,17 @@
         <div class="keys">
             <span><kbd>Tab</kbd> auto-complete</span>
             <span><kbd>↑</kbd> <kbd>↓</kbd> previous commands</span>
+            <span><kbd>←</kbd> <kbd>→</kbd> fix a typo</span>
             <span><kbd>Ctrl</kbd>+<kbd>C</kbd> cancel</span>
             <span><kbd>Ctrl</kbd>+<kbd>V</kbd> paste</span>
             <span>Stuck? type <code>help</code> or <code>hint</code></span>
-            <span>Found a clue? type <code>evidence</code></span>
+            <span>Answer from here: <code>evidence</code></span>
         </div>
     </section>
 
     <aside>
         <nav class="tabs" role="tablist">
             <button class="tab active" role="tab" data-tab="mission">🎯 Objectives</button>
-            <button class="tab" role="tab" data-tab="evidence" id="tab-evidence">🗂 Evidence <span class="count" id="ev-count">0/0</span></button>
             <button class="tab" role="tab" data-tab="commands">📖 Commands</button>
             <button class="tab" role="tab" data-tab="bonus" id="tab-bonus">🏆 Bonus</button>
         </nav>
@@ -103,15 +106,12 @@
             <section data-panel="mission">
                 <ol class="steps" id="steps"></ol>
                 <div id="mission"></div>
+                <div id="found"></div>
                 <div id="learned"></div>
-            </section>
-
-            <section data-panel="evidence" hidden>
-                <p class="small" style="margin-top:0">Fill these in as you discover clues, then press Check.
-                    Or type <code>evidence</code> in the terminal to do it from there!</p>
-                <div id="evidence"></div>
-                <button class="primary" id="check-btn">Check evidence</button>
-                <div id="ev-feedback"></div>
+                <details class="card briefing" id="briefing-card" open>
+                    <summary>📁 Case briefing</summary>
+                    <div class="briefing-text" id="briefing-text"></div>
+                </details>
             </section>
 
             <section data-panel="commands" hidden>
@@ -127,6 +127,15 @@
 </main>
 
 <div id="toasts"></div>
+
+<div class="modal" id="briefing">
+    <div class="modal-card briefing-card">
+        <div class="eyebrow">📁 CASE BRIEFING</div>
+        <h2 id="briefing-title"></h2>
+        <div class="briefing-text" id="briefing-body"></div>
+        <button class="primary" id="briefing-go">🔍 Start investigating</button>
+    </div>
+</div>
 
 <div class="modal" id="modal">
     <div class="modal-card">
